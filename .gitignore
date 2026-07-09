@@ -1,0 +1,8 @@
+.env
+token_store.json
+zoho_config.json
+__pycache__/
+*.pyc
+new_venv/
+venv/
+.vscode/
