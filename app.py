@@ -1,51 +1,3 @@
-"""
-LedgerSync Backend — Zoho Books Integration (India Data Center)
-=================================================================
-FULLY FRONTEND-DRIVEN VERSION
-  - No more hardcoded Zoho Client ID / Secret / Org ID in .env.
-  - The user fills these in on the Connections page in the app itself.
-  - Backend just stores them (server-side, never sent back to the
-    browser once saved) and uses them to run the OAuth + API calls.
-  - Everything else (sync, reconciliation, AI reports) is triggered
-    by buttons in the UI — the backend has zero UI of its own.
-
---------------------------------------------------------------------
-SETUP
---------------------------------------------------------------------
-1. pip install flask flask-cors requests python-dotenv --break-system-packages
-
-2. .env file (ONLY app-level secrets now — no Zoho credentials here):
-
-       FLASK_SECRET_KEY=<run: python -c "import secrets; print(secrets.token_hex(32))">
-       APP_LOGIN_EMAIL=you@zolytics.com
-       APP_LOGIN_PASSWORD_HASH=<generate with generate_password_hash.py, see below>
-       ZOHO_WEBHOOK_TOKEN=<any random string>
-
-   To generate APP_LOGIN_PASSWORD_HASH, run once:
-       python -c "from werkzeug.security import generate_password_hash as g; print(g('your-real-password'))"
-
-3. Run locally:
-       python app.py
-   Open http://localhost:5000/app, log in, then go to
-   Connections → paste your Zoho Client ID / Secret / Org ID →
-   Save & Connect. That's it — no .env editing for Zoho ever again.
-
-4. In Zoho API Console (https://api-console.zoho.in), your client's
-   Authorized Redirect URIs must include:
-       http://localhost:5000/oauth/callback          (local dev)
-       https://yourdomain.com/oauth/callback          (production)
-   The app shows you the exact redirect URI to paste in on the
-   Connections page.
-
---------------------------------------------------------------------
-IMPORTANT — NEVER COMMIT THESE FILES
---------------------------------------------------------------------
-   .env
-   token_store.json
-   zoho_config.json
-Add all three to .gitignore before pushing to GitHub.
-"""
-
 import os
 import json
 import time
@@ -57,11 +9,7 @@ from functools import wraps
 import requests
 from flask import Flask, request, redirect, jsonify, send_from_directory, session
 from flask_cors import CORS
-# from werkzeug.security import check_password_hash
 
-# --------------------------------------------------------------------------
-# CONFIG — India Data Center endpoints (fixed, not user-editable)
-# --------------------------------------------------------------------------
 ZOHO_ACCOUNTS_BASE = "https://accounts.zoho.in"
 ZOHO_API_BASE = "https://www.zohoapis.in/books/v3"
 SCOPE = "ZohoBooks.fullaccess.all"
@@ -87,10 +35,6 @@ CORS(app, supports_credentials=True)
 _token_lock = threading.Lock()
 _config_lock = threading.Lock()
 
-
-# --------------------------------------------------------------------------
-# LOGIN / SESSION HELPERS
-# --------------------------------------------------------------------------
 def login_required(view_func):
     @wraps(view_func)
     def wrapped(*args, **kwargs):
@@ -135,10 +79,6 @@ def logout():
 def api_session():
     return jsonify({"logged_in": bool(session.get("logged_in")), "email": session.get("email")})
 
-
-# --------------------------------------------------------------------------
-# ZOHO CONFIG (Client ID / Secret / Org ID) — entered from the UI
-# --------------------------------------------------------------------------
 def _load_zoho_config():
     if not os.path.exists(ZOHO_CONFIG_PATH):
         return {}
@@ -156,9 +96,6 @@ def _save_zoho_config(data):
 
 
 def get_zoho_config():
-    """Single source of truth for Zoho credentials — always reads fresh
-    from disk so a config saved via the UI takes effect immediately,
-    no server restart required."""
     cfg = _load_zoho_config()
     default_redirect = request.url_root.rstrip(
         "/") + "/oauth/callback" if request else None
@@ -177,7 +114,7 @@ def api_zoho_config_get():
     return jsonify({
         "configured": bool(cfg["client_id"] and cfg["client_secret"] and cfg["organization_id"]),
         "client_id": cfg["client_id"],
-        # secret is intentionally never sent back to the browser
+       
         "client_secret_set": bool(cfg["client_secret"]),
         "organization_id": cfg["organization_id"],
         "redirect_uri": cfg["redirect_uri"],
@@ -197,7 +134,7 @@ def api_zoho_config_save():
         return jsonify({"success": False, "message": "Client ID and Organization ID are required."}), 400
 
     existing = _load_zoho_config()
-    # Allow updating client_id/org_id without re-typing the secret every time
+   
     new_cfg = {
         "client_id": client_id,
         "client_secret": client_secret or existing.get("client_secret", ""),
@@ -218,10 +155,6 @@ def api_zoho_config_delete():
     _save_tokens({})
     return jsonify({"success": True})
 
-
-# --------------------------------------------------------------------------
-# TOKEN PERSISTENCE
-# --------------------------------------------------------------------------
 def _load_tokens():
     if not os.path.exists(TOKEN_STORE_PATH):
         return {}
@@ -311,20 +244,11 @@ def zoho_put(endpoint, json_body, params=None):
     return zoho_request("PUT", endpoint, params=params, json_body=json_body)
 
 
-# --------------------------------------------------------------------------
-# FRONTEND
-# --------------------------------------------------------------------------
 @app.route("/app")
 @app.route("/app/<path:_ignored>")
 def serve_frontend(_ignored=None):
     return send_from_directory(BASE_DIR, "index.html")
-
-
-# --------------------------------------------------------------------------
-# OAUTH FLOW — reads Client ID / Secret / Org ID / Redirect URI from
-# whatever was saved via /api/zoho/config (i.e. from the Connections
-# page in the app), NOT from environment variables.
-# --------------------------------------------------------------------------
+  
 @app.route("/connect")
 def connect():
     cfg = get_zoho_config()
@@ -407,10 +331,6 @@ def api_disconnect():
     _save_tokens({})
     return jsonify({"status": "disconnected"})
 
-
-# --------------------------------------------------------------------------
-# READ ENDPOINTS
-# --------------------------------------------------------------------------
 @app.route("/api/organizations")
 @login_required
 def api_organizations():
@@ -491,10 +411,6 @@ def api_bank_transactions(account_id):
     data, status = zoho_get(f"/bankaccounts/{account_id}/statements")
     return jsonify(data), status
 
-
-# --------------------------------------------------------------------------
-# WRITE ENDPOINTS — create
-# --------------------------------------------------------------------------
 @app.route("/api/invoices", methods=["POST"])
 @login_required
 def create_invoice():
@@ -527,9 +443,6 @@ def create_journal():
     return jsonify(data), status
 
 
-# --------------------------------------------------------------------------
-# WRITE ENDPOINTS — update (two-way sync: edit in app -> pushes to Zoho)
-# --------------------------------------------------------------------------
 @app.route("/api/invoices/<invoice_id>", methods=["PUT"])
 @login_required
 def update_invoice(invoice_id):
@@ -567,9 +480,6 @@ def update_creditnote(creditnote_id):
     return jsonify(data), status
 
 
-# --------------------------------------------------------------------------
-# BANK RECONCILIATION — real Zoho Books Bank Transactions API
-# --------------------------------------------------------------------------
 @app.route("/api/banktransactions")
 @login_required
 def api_bank_transactions_list():
@@ -632,10 +542,6 @@ def api_bank_transaction_categorize(uncategorized_id):
         f"/banktransactions/uncategorizeds/{uncategorized_id}/categorize", body)
     return jsonify(data), status
 
-
-# --------------------------------------------------------------------------
-# DASHBOARD SUMMARY
-# --------------------------------------------------------------------------
 @app.route("/api/dashboard/summary")
 @login_required
 def dashboard_summary():
@@ -684,12 +590,6 @@ def run_sync():
         return jsonify({"status": "error", "message": str(e)}), 401
 
 
-# --------------------------------------------------------------------------
-# AI REPORT DATA — real Zoho Books data, aggregated server-side, handed
-# to the frontend which turns it into a PDF with jsPDF. This is what
-# makes the "AI generates a report" button use YOUR live numbers instead
-# of placeholder text.
-# --------------------------------------------------------------------------
 @app.route("/api/ai/gst-summary")
 @login_required
 def ai_gst_summary():
@@ -770,9 +670,6 @@ def ai_overdue_invoices():
         return jsonify({"status": "error", "message": str(e)}), 401
 
 
-# --------------------------------------------------------------------------
-# WEBHOOKS
-# --------------------------------------------------------------------------
 _recent_webhook_events = []
 
 
@@ -798,16 +695,9 @@ def api_webhooks_recent():
     return jsonify({"events": _recent_webhook_events[:20]})
 
 
-# --------------------------------------------------------------------------
-# HEALTH CHECK
-# --------------------------------------------------------------------------
 @app.route("/")
 def index():
-    return jsonify({
-        "service": "LedgerSync Backend",
-        "status": "running",
-        "app": "/app",
-    })
+    return send_from_directory(BASE_DIR, "index.html")
 
 
 if __name__ == "__main__":
